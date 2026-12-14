@@ -18,6 +18,7 @@ use crate::t;
 pub use crate::ui::attachment::AttachmentStatus;
 use crate::ui::{
     attachment::{Attachment, attachment_group},
+    lightbox::LightboxImage,
     spinner::Spinner,
     theme::UiTheme,
 };
@@ -58,6 +59,30 @@ impl UploadSource {
             Self::Path(path) => std::fs::read(path),
             Self::Image(image) => Ok(image.bytes.clone()),
             Self::Picked(file) => Ok(file.bytes.clone()),
+        }
+    }
+
+    /// The picture's width and height in pixels as it is drawn, read from
+    /// its header, so the lightbox shows a small one at its own size.
+    fn dimensions(&self) -> Option<(u32, u32)> {
+        fn read(from: impl std::io::BufRead + std::io::Seek) -> Option<(u32, u32)> {
+            use image::{ImageDecoder as _, metadata::Orientation};
+            let reader = image::ImageReader::new(from).with_guessed_format().ok()?;
+            let mut decoder = reader.into_decoder().ok()?;
+            let (width, height) = decoder.dimensions();
+            // A phone's photo is often stored on its side.
+            Some(match decoder.orientation().ok()? {
+                Orientation::Rotate90
+                | Orientation::Rotate270
+                | Orientation::Rotate90FlipH
+                | Orientation::Rotate270FlipH => (height, width),
+                _ => (width, height),
+            })
+        }
+        match self {
+            Self::Path(path) => read(std::io::BufReader::new(std::fs::File::open(path).ok()?)),
+            Self::Image(image) => read(std::io::Cursor::new(&image.bytes)),
+            Self::Picked(file) => read(std::io::Cursor::new(&file.bytes)),
         }
     }
 
@@ -221,6 +246,23 @@ impl Upload {
         thumbnail(&self.name, &self.source)
     }
 
+    /// The whole picture for the lightbox, when the file is an image whose
+    /// bytes are here.
+    fn lightbox_image(&self) -> Option<LightboxImage> {
+        use crate::decoded_images::{Fit, source};
+        let full = match &self.source {
+            UploadSource::Image(image) => source(image, Fit::Full),
+            UploadSource::Picked(file) => source(file.image.as_ref()?, Fit::Full),
+            UploadSource::Path(_) => self.image()?,
+        };
+        let (width, height) = self.source.dimensions().unwrap_or_default();
+        Some(
+            LightboxImage::new(full, self.name.clone())
+                .dimensions(width, height)
+                .caption(self.meta()),
+        )
+    }
+
     /// The chip's second line: "PDF · 2.4 MB", or "Queued · 2.4 MB" while
     /// it waits for the connection.
     pub fn meta(&self) -> SharedString {
@@ -353,6 +395,15 @@ impl UploadTray {
 
     pub fn is_empty(&self) -> bool {
         self.uploads.is_empty()
+    }
+
+    /// The tray's pictures for the lightbox, in order, each with its
+    /// file's id.
+    pub fn lightbox_images(&self) -> (Vec<SharedString>, Vec<LightboxImage>) {
+        self.uploads
+            .iter()
+            .filter_map(|upload| Some((upload.id.clone(), upload.lightbox_image()?)))
+            .unzip()
     }
 
     /// The server's `MaxFileSize`.

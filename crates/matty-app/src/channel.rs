@@ -3175,6 +3175,8 @@ enum LightboxItem {
     File(SharedString),
     /// An image the message links to, by URL.
     Link(SharedString),
+    /// A picture in the composer's tray, by its upload's id.
+    Upload(SharedString),
 }
 
 pub struct ChannelView {
@@ -6109,7 +6111,7 @@ impl ChannelView {
             .iter()
             .filter_map(|item| match item {
                 LightboxItem::File(id) => Some(id.clone()),
-                LightboxItem::Link(_) => None,
+                LightboxItem::Link(_) | LightboxItem::Upload(_) => None,
             })
             .collect::<Vec<_>>();
         // Only this post's full-size images stay; the app still has the
@@ -6328,7 +6330,19 @@ impl ChannelView {
                     ),
                 ]
             }
-            None => Vec::new(),
+            Some(LightboxItem::Upload(id)) if self.tray.renamable(&id) => vec![hook(
+                "lightbox-rename",
+                Button::new("channel.lightbox.rename")
+                    .size(ButtonSize::Icon)
+                    .variant(ButtonVariant::Ghost)
+                    .aria_label(t!("file-rename-title"))
+                    .child(icon(LucideIcon::Pencil))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.lightbox_handle.close(window, cx);
+                        this.ask_new_name(&id, window, cx);
+                    })),
+            )],
+            Some(LightboxItem::Upload(_)) | None => Vec::new(),
         };
         lightbox(
             "channel.lightbox",
@@ -6343,12 +6357,12 @@ impl ChannelView {
     /// A tray chip with its remove and Retry wired to this view.
     fn upload_chip(&self, upload: &Upload, cx: &mut Context<Self>) -> Attachment {
         let (remove, retry) = (upload.id.clone(), upload.id.clone());
-        let (rename, name) = (upload.id.clone(), upload.name.clone());
+        let (open, rename) = (upload.id.clone(), upload.id.clone());
         let renamable = self.tray.renamable(&upload.id);
         upload
             .chip(
                 "upload",
-                // The chip's own click renames it, so these stop here.
+                // The chip has a click of its own, so these stop here.
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.remove_upload(&remove, window, cx)
@@ -6358,16 +6372,56 @@ impl ChannelView {
                     this.retry_upload(&retry, cx)
                 }),
             )
-            // A click renames it (#1497), unless it came back with a saved
-            // draft: its bytes are on the server, not here.
-            .when(renamable, |chip| {
+            // A click shows a picture in the lightbox, as the official
+            // client does, and renames any other file (#1497); a right-click
+            // renames either. A file that came back with a saved draft has
+            // its bytes on the server, not here, so it does neither.
+            .when(upload.image().is_some() || renamable, |chip| {
                 chip.on_click(cx.listener(move |this, _, window, cx| {
-                    let (id, name) = (rename.clone(), name.clone());
-                    let place = this.tray.place(&id).unwrap_or((0, 1));
-                    this.file_rename
-                        .update(cx, |dialog, cx| dialog.open(id, name, place, window, cx));
+                    if !this.preview_upload(&open, window, cx) {
+                        this.ask_new_name(&open, window, cx);
+                    }
                 }))
             })
+            .when(renamable, |chip| {
+                chip.on_secondary_click(
+                    cx.listener(move |this, _, window, cx| this.ask_new_name(&rename, window, cx)),
+                )
+            })
+    }
+
+    /// Opens the lightbox over the tray's pictures, at the file `id`.
+    /// `false` when that file is not a picture.
+    fn preview_upload(
+        &mut self,
+        id: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (ids, images) = self.tray.lightbox_images();
+        let Some(index) = ids.iter().position(|shown| shown == id) else {
+            return false;
+        };
+        let items = ids.into_iter().map(LightboxItem::Upload).collect();
+        self.lightbox_items = items;
+        self.lightbox_post = None;
+        self.lightbox
+            .update(cx, |lightbox, cx| lightbox.set_images(images, index, cx));
+        self.lightbox_handle.open(window, cx);
+        cx.notify();
+        true
+    }
+
+    /// Opens the rename dialog on the tray file `id` (#1497).
+    fn ask_new_name(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(upload) = self.tray.uploads().iter().find(|upload| &upload.id == id) else {
+            return;
+        };
+        let name = upload.name.clone();
+        let place = self.tray.place(id).unwrap_or((0, 1));
+        self.file_rename.update(cx, |dialog, cx| {
+            dialog.open(id.clone(), name, place, window, cx)
+        });
     }
 
     /// Moves a tray file one place earlier or later (#1766).
@@ -15839,6 +15893,88 @@ mod tests {
             selected,
             "the post it opened from is still selected"
         );
+    }
+
+    /// Presses and lets go of `button` at `offset` from the middle of the
+    /// button labelled `label`.
+    fn press(
+        label: &str,
+        offset: (f32, f32),
+        button: gpui_kit::MouseButton,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) {
+        use gpui_kit::test::TestQueryExt as _;
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let center = cx.update(|window, _| window.find_by_label(label).bounds().center());
+        let at = center + gpui_kit::point(px(offset.0), px(offset.1));
+        cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+        cx.simulate_mouse_down(at, button, gpui_kit::Modifiers::none());
+        cx.simulate_mouse_up(at, button, gpui_kit::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    /// A click on a picture waiting in the tray shows it in the lightbox
+    /// among the tray's other pictures. Rename is in the lightbox's bar and
+    /// on a right-click; any other file's click still renames it.
+    #[gpui_kit::test]
+    fn a_tray_picture_opens_in_the_lightbox(cx: &mut gpui_kit::TestAppContext) {
+        use crate::attachments::PickedFile;
+        use gpui_kit::MouseButton;
+        let (view, cx) = lightbox_view(cx);
+        let mockup = include_bytes!("../assets/preview/mockup.png").to_vec();
+        let file = |name: &'static str, bytes: &[u8]| {
+            UploadSource::Picked(Arc::new(PickedFile::new(name, bytes.to_vec())))
+        };
+        let files = vec![
+            file("one.png", &mockup),
+            file("notes.txt", b"notes"),
+            file("two.png", &mockup),
+        ];
+        // The middle of a thumbnail, and of a card, from its Remove button.
+        let (thumbnail, card) = ((-16., 16.), (-90., 0.));
+        view.update(cx, |this, cx| {
+            for upload in this.tray.add(files) {
+                this.tray.set_status(&upload.id, AttachmentStatus::Ready);
+            }
+            cx.notify();
+        });
+        // The lightbox's picture, and the file being renamed.
+        let shown = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| {
+                let this = view.read(cx);
+                let current = this.lightbox.read(cx).current().cloned();
+                (
+                    current
+                        .filter(|_| this.lightbox_handle.is_open())
+                        .map(|image| image.name.to_string()),
+                    this.file_rename.read(cx).handle().is_open(),
+                )
+            })
+        };
+
+        press("Remove two.png", thumbnail, MouseButton::Left, cx);
+        assert_eq!(shown(cx), (Some("two.png".into()), false));
+        let size = cx.update(|_, cx| view.read(cx).lightbox.read(cx).current().unwrap().size);
+        assert!(size.is_some(), "a small picture keeps its own size");
+        // Only the pictures, round the end and back.
+        cx.simulate_keystrokes("right");
+        assert_eq!(shown(cx), (Some("one.png".into()), false));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(shown(cx), (None, false));
+
+        press("Remove two.png", thumbnail, MouseButton::Left, cx);
+        press("Rename file", (0., 0.), MouseButton::Left, cx);
+        assert_eq!(shown(cx), (None, true));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(shown(cx), (None, false));
+
+        press("Remove two.png", thumbnail, MouseButton::Right, cx);
+        assert_eq!(shown(cx), (None, true));
+        cx.simulate_keystrokes("escape");
+        press("Remove notes.txt", card, MouseButton::Left, cx);
+        assert_eq!(shown(cx), (None, true));
     }
 
     /// #152: an image the message links to opens in the lightbox, with

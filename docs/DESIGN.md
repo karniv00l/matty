@@ -472,9 +472,10 @@ machine falls back to Plex, and Settings says so.
   A chip shows "Uploading…
   60%" with a progress bar, then its meta line; a failed one turns
   `destructive`, says "Upload failed" and gets Retry. Each has a remove
-  button. Clicking a thumbnail opens the tray's pictures in the lightbox,
-  with Rename file in its bar; clicking a card, or right-clicking either,
-  renames the file. Send stays disabled while any file is uploading or
+  button. Clicking a chip opens the tray's files in the lightbox, with
+  Rename file in its bar; a file Matty cannot draw, such as a movie, shows
+  as a `card` with its type icon in `muted-foreground`. Right-clicking a
+  chip renames the file. Send stays disabled while any file is uploading or
   failed, and
   a post may be files alone; the tray clears on send. Enter while files
   upload queues the send: the Send button spins, a muted line says

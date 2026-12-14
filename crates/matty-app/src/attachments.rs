@@ -246,21 +246,31 @@ impl Upload {
         thumbnail(&self.name, &self.source)
     }
 
-    /// The whole picture for the lightbox, when the file is an image whose
+    /// The file for the lightbox: the whole picture for an image, and a
+    /// card with its type's icon for a file Matty cannot draw.
+    fn lightbox_image(&self, theme: &UiTheme) -> LightboxImage {
+        self.lightbox_picture()
+            .unwrap_or_else(|| icon_card(self.icon(), self.name.clone(), theme))
+            .caption(self.meta())
+    }
+
+    /// The whole picture, when the file is an image that reads and its
     /// bytes are here.
-    fn lightbox_image(&self) -> Option<LightboxImage> {
+    fn lightbox_picture(&self) -> Option<LightboxImage> {
         use crate::decoded_images::{Fit, source};
         let full = match &self.source {
             UploadSource::Image(image) => source(image, Fit::Full),
             UploadSource::Picked(file) => source(file.image.as_ref()?, Fit::Full),
             UploadSource::Path(_) => self.image()?,
         };
-        let (width, height) = self.source.dimensions().unwrap_or_default();
-        Some(
-            LightboxImage::new(full, self.name.clone())
-                .dimensions(width, height)
-                .caption(self.meta()),
-        )
+        // An SVG has no size to read here; anything else without one is
+        // broken and would draw nothing.
+        let (width, height) = match self.source.dimensions() {
+            Some(size) => size,
+            None if extension(&self.name) == "svg" => (0, 0),
+            None => return None,
+        };
+        Some(LightboxImage::new(full, self.name.clone()).dimensions(width, height))
     }
 
     /// The chip's second line: "PDF · 2.4 MB", or "Queued · 2.4 MB" while
@@ -397,13 +407,12 @@ impl UploadTray {
         self.uploads.is_empty()
     }
 
-    /// The tray's pictures for the lightbox, in order, each with its
-    /// file's id.
-    pub fn lightbox_images(&self) -> (Vec<SharedString>, Vec<LightboxImage>) {
+    /// The tray's files for the lightbox, in order.
+    pub fn lightbox_images(&self, theme: &UiTheme) -> Vec<LightboxImage> {
         self.uploads
             .iter()
-            .filter_map(|upload| Some((upload.id.clone(), upload.lightbox_image()?)))
-            .unzip()
+            .map(|upload| upload.lightbox_image(theme))
+            .collect()
     }
 
     /// The server's `MaxFileSize`.
@@ -1231,6 +1240,36 @@ fn thumbnail(name: &str, source: &UploadSource) -> Option<ImageSource> {
             .as_ref()
             .map(|image| crate::decoded_images::source(image, crate::decoded_images::Fit::Tile)),
     }
+}
+
+/// What the lightbox shows for a file Matty cannot draw, such as a movie
+/// or an archive: its type's icon on a card. The lightbox takes pictures
+/// only, so the card is one.
+fn icon_card(icon: LucideIcon, name: SharedString, theme: &UiTheme) -> LightboxImage {
+    const WIDTH: u32 = 480;
+    const HEIGHT: u32 = 320;
+    const ICON: u32 = 96;
+    let hex = |color: gpui_kit::Rgba| {
+        let byte = |part: f32| (part * 255.).round() as u8;
+        format!(
+            "#{:02x}{:02x}{:02x}",
+            byte(color.r),
+            byte(color.g),
+            byte(color.b)
+        )
+    };
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}"><rect width="{WIDTH}" height="{HEIGHT}" rx="12" fill="{}"/><g color="{}" transform="translate({} {}) scale({})">{}</g></svg>"#, // i18n-ignore: markup
+        hex(theme.colors.card),
+        hex(theme.colors.muted_foreground),
+        (WIDTH - ICON) / 2,
+        (HEIGHT - ICON) / 2,
+        ICON / 24,
+        String::from_utf8_lossy(icon.svg_bytes()),
+    );
+    // An image's id comes from its bytes, so GPUI keeps one per icon.
+    let card = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()));
+    LightboxImage::new(ImageSource::Image(card), name).dimensions(WIDTH, HEIGHT)
 }
 
 /// A PNG held in memory, for pasted images and fixtures.

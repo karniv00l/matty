@@ -3175,7 +3175,7 @@ enum LightboxItem {
     File(SharedString),
     /// An image the message links to, by URL.
     Link(SharedString),
-    /// A picture in the composer's tray, by its upload's id.
+    /// A file in the composer's tray, by its upload's id.
     Upload(SharedString),
 }
 
@@ -6372,17 +6372,13 @@ impl ChannelView {
                     this.retry_upload(&retry, cx)
                 }),
             )
-            // A click shows a picture in the lightbox, as the official
-            // client does, and renames any other file (#1497); a right-click
-            // renames either. A file that came back with a saved draft has
-            // its bytes on the server, not here, so it does neither.
-            .when(upload.image().is_some() || renamable, |chip| {
-                chip.on_click(cx.listener(move |this, _, window, cx| {
-                    if !this.preview_upload(&open, window, cx) {
-                        this.ask_new_name(&open, window, cx);
-                    }
-                }))
-            })
+            // A click shows the file in the lightbox, as the official client
+            // does, and a right-click renames it (#1497). A file that came
+            // back with a saved draft has its bytes on the server, not here,
+            // so it cannot be renamed.
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.preview_upload(&open, window, cx)),
+            )
             .when(renamable, |chip| {
                 chip.on_secondary_click(
                     cx.listener(move |this, _, window, cx| this.ask_new_name(&rename, window, cx)),
@@ -6390,26 +6386,23 @@ impl ChannelView {
             })
     }
 
-    /// Opens the lightbox over the tray's pictures, at the file `id`.
-    /// `false` when that file is not a picture.
-    fn preview_upload(
-        &mut self,
-        id: &SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let (ids, images) = self.tray.lightbox_images();
-        let Some(index) = ids.iter().position(|shown| shown == id) else {
-            return false;
+    /// Opens the lightbox over the tray's files, at the file `id`.
+    fn preview_upload(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let uploads = self.tray.uploads();
+        let Some(index) = uploads.iter().position(|upload| &upload.id == id) else {
+            return;
         };
-        let items = ids.into_iter().map(LightboxItem::Upload).collect();
+        let items = uploads
+            .iter()
+            .map(|upload| LightboxItem::Upload(upload.id.clone()))
+            .collect();
+        let images = self.tray.lightbox_images(UiTheme::read(cx));
         self.lightbox_items = items;
         self.lightbox_post = None;
         self.lightbox
             .update(cx, |lightbox, cx| lightbox.set_images(images, index, cx));
         self.lightbox_handle.open(window, cx);
         cx.notify();
-        true
     }
 
     /// Opens the rename dialog on the tray file `id` (#1497).
@@ -15915,11 +15908,12 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
-    /// A click on a picture waiting in the tray shows it in the lightbox
-    /// among the tray's other pictures. Rename is in the lightbox's bar and
-    /// on a right-click; any other file's click still renames it.
+    /// A click on any file waiting in the tray shows it in the lightbox
+    /// among the tray's other files, a card with its icon standing in for
+    /// one Matty cannot draw. Rename is in the lightbox's bar and on a
+    /// right-click.
     #[gpui_kit::test]
-    fn a_tray_picture_opens_in_the_lightbox(cx: &mut gpui_kit::TestAppContext) {
+    fn a_tray_file_opens_in_the_lightbox(cx: &mut gpui_kit::TestAppContext) {
         use crate::attachments::PickedFile;
         use gpui_kit::MouseButton;
         let (view, cx) = lightbox_view(cx);
@@ -15929,7 +15923,8 @@ mod tests {
         };
         let files = vec![
             file("one.png", &mockup),
-            file("notes.txt", b"notes"),
+            file("demo.mp4", b"movie"),
+            file("broken.png", b"not a picture"),
             file("two.png", &mockup),
         ];
         // The middle of a thumbnail, and of a card, from its Remove button.
@@ -15953,14 +15948,28 @@ mod tests {
                 )
             })
         };
+        let size = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).lightbox.read(cx).current().unwrap().size)
+        };
+        let mockup_size = image::load_from_memory(&mockup).unwrap();
+        let mockup_size = gpui_kit::size(
+            px(mockup_size.width() as f32),
+            px(mockup_size.height() as f32),
+        );
+        let card_size = gpui_kit::size(px(480.), px(320.));
 
         press("Remove two.png", thumbnail, MouseButton::Left, cx);
         assert_eq!(shown(cx), (Some("two.png".into()), false));
-        let size = cx.update(|_, cx| view.read(cx).lightbox.read(cx).current().unwrap().size);
-        assert!(size.is_some(), "a small picture keeps its own size");
-        // Only the pictures, round the end and back.
+        assert_eq!(size(cx), Some(mockup_size), "its own size");
+        // Every file, round the end and back.
         cx.simulate_keystrokes("right");
         assert_eq!(shown(cx), (Some("one.png".into()), false));
+        cx.simulate_keystrokes("right");
+        assert_eq!(shown(cx), (Some("demo.mp4".into()), false));
+        assert_eq!(size(cx), Some(card_size));
+        cx.simulate_keystrokes("right");
+        assert_eq!(shown(cx), (Some("broken.png".into()), false));
+        assert_eq!(size(cx), Some(card_size), "no blank for a broken one");
         cx.simulate_keystrokes("escape");
         assert_eq!(shown(cx), (None, false));
 
@@ -15973,7 +15982,10 @@ mod tests {
         press("Remove two.png", thumbnail, MouseButton::Right, cx);
         assert_eq!(shown(cx), (None, true));
         cx.simulate_keystrokes("escape");
-        press("Remove notes.txt", card, MouseButton::Left, cx);
+        press("Remove demo.mp4", card, MouseButton::Left, cx);
+        assert_eq!(shown(cx), (Some("demo.mp4".into()), false));
+        cx.simulate_keystrokes("escape");
+        press("Remove demo.mp4", card, MouseButton::Right, cx);
         assert_eq!(shown(cx), (None, true));
     }
 

@@ -6895,6 +6895,7 @@ impl RightPaneView {
                         ))
                         .child(crate::channel::format_bar::compact_editor(
                             Composer::new(&self.composer)
+                                .type_style(style::BODY, &theme)
                                 .max_height(self.composer_cap)
                                 .rounded(theme.radius.lg),
                             self.more_tools.then(|| {

@@ -419,19 +419,19 @@ pub const GROUP_LABEL: TypeStyle = TypeStyle {
 };
 /// Post text and the composer, set for reading.
 pub const BODY: TypeStyle = TypeStyle {
-    size: 14.5,
+    size: 15.,
     line: 22.,
     weight: FontWeight::NORMAL,
 };
 /// Sidebar rows, buttons, menus and the title bar.
 pub const UI: TypeStyle = TypeStyle {
-    size: 13.5,
+    size: 14.,
     line: 20.,
     weight: FontWeight::NORMAL,
 };
 /// Unread rows, author names and labels. The only bold step; keep it rare.
 pub const UI_STRONG: TypeStyle = TypeStyle {
-    size: 13.5,
+    size: 14.,
     line: 20.,
     weight: FontWeight::SEMIBOLD,
 };
@@ -443,7 +443,7 @@ pub const META: TypeStyle = TypeStyle {
 };
 /// Sidebar category names, rendered uppercase.
 pub const LABEL: TypeStyle = TypeStyle {
-    size: 11.,
+    size: 12.,
     line: 16.,
     weight: FontWeight::MEDIUM,
 };

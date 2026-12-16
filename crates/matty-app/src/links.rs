@@ -695,16 +695,16 @@ fn markdown_from_source(
                 )
             })
     };
+    // Post text at the body step of the type scale, not gpuicn's default;
+    // the line height stays relative so code blocks keep their own leading.
+    let body = markdown_with(id, source, blocks, cx)
+        .text_size(UiTheme::read(cx).text(crate::style::BODY.size))
+        .line_height(gpui_kit::relative(
+            crate::style::BODY.line / crate::style::BODY.size,
+        ));
     // Mattermost does not render HTML in a message: `<b>` shows as the
     // text it is written as.
-    with_message_plugins(
-        markdown_with(id, source, blocks, cx),
-        image_sizes,
-        on_link,
-        on_link_menu,
-        own,
-        image_width,
-    )
+    with_message_plugins(body, image_sizes, on_link, on_link_menu, own, image_width)
 }
 
 /// `view` with a message's emoji, images, entity chips and link handling.

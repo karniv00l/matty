@@ -211,11 +211,11 @@ machine falls back to Plex, and Settings says so.
 | Role | Size / line | Weight | Where |
 | --- | --- | --- | --- |
 | `title` | 17 / 24 | SemiBold | Channel name in the header, dialog titles |
-| `body` | 14.5 / 22 | Regular | Post text, composer |
-| `ui` | 13.5 / 20 | Regular | Sidebar rows, buttons, menus |
-| `ui_strong` | 13.5 / 20 | SemiBold | Unread rows, author names, labels |
+| `body` | 15 / 22 | Regular | Post text, composer |
+| `ui` | 14 / 20 | Regular | Sidebar rows, buttons, menus |
+| `ui_strong` | 14 / 20 | SemiBold | Unread rows, author names, labels |
 | `meta` | 12 / 16 | Regular | Timestamps, counts, descriptions |
-| `label` | 11 / 16 | Medium, uppercase | Menu section labels |
+| `label` | 12 / 16 | Medium, uppercase | Sidebar categories, menu section labels |
 | `code` | 13 / 20 | Mono | Inline code and blocks |
 
 ## 4. Layout

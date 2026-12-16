@@ -940,6 +940,7 @@ pub(crate) fn post_editor(
         )
         .child(
             Composer::new(composer)
+                .type_style(style::BODY, &theme)
                 .max_height(cap)
                 .rounded(theme.radius.md),
         )
@@ -12467,6 +12468,7 @@ impl ChannelView {
                         .and_then(|name| crate::sidebar::ColorTag::from_name(name))
                 });
                 let editor = Composer::new(&self.composer)
+                    .type_style(style::BODY, &theme)
                     .max_height(self.composer_cap)
                     .rounded(theme.radius.lg);
                 let send = style::tipped(
